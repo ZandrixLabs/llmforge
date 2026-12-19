@@ -4,9 +4,10 @@ Modified from:
 https://github.com/vllm-project/vllm/blob/main/vllm/tool_parsers/kimi_k2_tool_parser.py
 """
 
-import ast
 import json
 from typing import Any
+
+from ._values import deserialize_value as _deserialize
 
 try:
     import regex as re
@@ -27,17 +28,6 @@ tool_call_start = "<|tool_calls_section_begin|>"
 tool_call_end = "<|tool_calls_section_end|>"
 
 
-def _deserialize(value: str) -> Any:
-    try:
-        return json.loads(value)
-    except Exception:
-        pass
-
-    try:
-        return ast.literal_eval(value)
-    except Exception:
-        pass
-    return value
 
 
 def _parse_single_tool(text: str) -> dict:
