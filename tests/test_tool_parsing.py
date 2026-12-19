@@ -232,3 +232,38 @@ class TestToolParsing(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestDeserializeValue(unittest.TestCase):
+    """Regression tests for the shared tool-argument decoder.
+
+    The three parsers each carried a copy catching bare Exception;
+    behaviour must stay: JSON first, Python literal second, raw
+    string otherwise.
+    """
+
+    def test_json_python_literal_and_raw_string(self):
+        from llmforge.tool_parsers._values import deserialize_value
+
+        self.assertEqual(deserialize_value('{"a": 1}'), {"a": 1})
+        self.assertEqual(deserialize_value("[1, 2]"), [1, 2])
+        self.assertEqual(deserialize_value("{'a': 1}"), {"a": 1})
+        self.assertEqual(deserialize_value("(1, 2)"), (1, 2))
+        self.assertEqual(deserialize_value("London"), "London")
+        self.assertEqual(deserialize_value(""), "")
+
+    def test_hostile_input_returns_raw_string(self):
+        from llmforge.tool_parsers._values import deserialize_value
+
+        deep = "[" * 5000 + "]" * 5000
+        # Must not crash the parser, whatever it decodes to.
+        self.assertIsInstance(deserialize_value(deep), (str, list))
+        self.assertEqual(deserialize_value("__import__('os')"),
+                         "__import__('os')")
+
+    def test_parsers_share_one_implementation(self):
+        from llmforge.tool_parsers import _values
+
+        self.assertIs(glm47._deserialize, _values.deserialize_value)
+        self.assertIs(kimi_k2._deserialize, _values.deserialize_value)
+        self.assertIs(longcat._deserialize, _values.deserialize_value)

@@ -1,8 +1,9 @@
 # Copyright © 2026 Apple Inc.
 
-import ast
 import json
 from typing import Any
+
+from ._values import deserialize_value as _deserialize
 
 try:
     import regex as re
@@ -37,17 +38,6 @@ def _is_string_type(
     return False
 
 
-def _deserialize(value: str) -> Any:
-    try:
-        return json.loads(value)
-    except Exception:
-        pass
-
-    try:
-        return ast.literal_eval(value)
-    except Exception:
-        pass
-    return value
 
 
 def parse_tool_call(text: str, tools: list[Any] | None = None):
