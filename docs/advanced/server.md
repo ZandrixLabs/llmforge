@@ -14,9 +14,13 @@ change that, and `llmforge server --help` has the full option list —
 sampling defaults like `--temp`, `--top-p`, `--max-tokens`, prompt
 cache size, `--adapter-path`, `--allowed-origins`, and so on.
 
-> The server has no authentication. It only implements basic
-> security checks, so don't expose it to the internet as-is. Put
-> something in front of it if it needs to be reachable.
+> Binding beyond localhost requires an API key (`--api-key` or
+> `LLMFORGE_API_KEY`; clients send `Authorization: Bearer <key>`),
+> and requests can only use the startup model plus any named with
+> `--allow-model` — naming a new model no longer downloads it.
+> Localhost needs no key. This is a basic check, not a production
+> security boundary; put a reverse proxy with TLS in front of it
+> if it leaves a network you trust.
 
 We verified this 2026-12-16 on CPU with Qwen2.5-0.5B-Instruct:
 `/health`, `/version`, `/v1/models`, `/v1/chat/completions` and

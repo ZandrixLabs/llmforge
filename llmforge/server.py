@@ -42,6 +42,12 @@ from .models.cache import (
     trim_prompt_cache,
 )
 from .sample_utils import make_logits_processors, make_sampler
+from .server_auth import (
+    check_bearer,
+    check_request_models,
+    resolve_api_key,
+    validate_bind,
+)
 from .utils import _parse_size, load
 
 
@@ -514,6 +520,14 @@ class ModelProvider:
 
     # Added in adapter_path to load dynamically
     def load(self, model_path, adapter_path=None, draft_model_path=None):
+        # Defence in depth behind the handler's allowlist check: the
+        # provider itself never loads a model the owner did not name
+        # at startup (--model / --allow-model).
+        error = check_request_models(
+            self.cli_args, model_path, draft_model_path, adapter_path
+        )
+        if error is not None:
+            raise ValueError(error)
         model_path = self.default_model_map.get(model_path, model_path)
         if self.model_key == (model_path, adapter_path, draft_model_path):
             return self.model, self.tokenizer
@@ -1119,6 +1133,21 @@ class APIHandler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-cache")
         self._set_cors_headers()
 
+    def _authorized(self):
+        api_key = getattr(self.response_generator.cli_args, "api_key", None)
+        return check_bearer(self.headers.get("Authorization"), api_key)
+
+    def _reject_unauthorized(self):
+        self._set_completion_headers(401)
+        self.send_header("WWW-Authenticate", "Bearer")
+        self.end_headers()
+        self.wfile.write(
+            json.dumps(
+                {"error": "Missing or invalid API key. Send it as "
+                          "'Authorization: Bearer <key>'."}
+            ).encode()
+        )
+
     def do_OPTIONS(self):
         self._set_completion_headers(204)
         self.end_headers()
@@ -1132,6 +1161,10 @@ class APIHandler(BaseHTTPRequestHandler):
             "/v1/chat/completions": self.handle_chat_completions,
             "/chat/completions": self.handle_chat_completions,
         }
+
+        if not self._authorized():
+            self._reject_unauthorized()
+            return
 
         if self.path not in request_factories:
             self._set_completion_headers(404)
@@ -1225,6 +1258,18 @@ class APIHandler(BaseHTTPRequestHandler):
             self._set_completion_headers(400)
             self.end_headers()
             self.wfile.write(json.dumps({"error": str(e)}).encode())
+            return
+
+        allowlist_error = check_request_models(
+            self.response_generator.cli_args,
+            self.requested_model,
+            self.requested_draft_model,
+            self.adapter,
+        )
+        if allowlist_error is not None:
+            self._set_completion_headers(400)
+            self.end_headers()
+            self.wfile.write(json.dumps({"error": allowlist_error}).encode())
             return
 
         # Get stop sequences
@@ -1754,7 +1799,9 @@ class APIHandler(BaseHTTPRequestHandler):
         """
         Respond to a GET request from a client.
         """
-        if self.path.startswith("/v1/models"):
+        if self.path != "/health" and not self._authorized():
+            self._reject_unauthorized()
+        elif self.path.startswith("/v1/models"):
             self.handle_models_request()
         elif self.path == "/health":
             self.handle_health_check()
@@ -1884,6 +1931,9 @@ def run(
     server_class=ThreadingHTTPServer,
     handler_class=APIHandler,
 ):
+    validate_bind(
+        host, getattr(model_provider.cli_args, "api_key", None)
+    )
     prompt_cache = LRUPromptCache(model_provider.cli_args.prompt_cache_size)
     response_generator = ResponseGenerator(model_provider, prompt_cache)
     _run_http_server(host, port, response_generator)
@@ -1912,6 +1962,24 @@ def main():
         type=int,
         default=8080,
         help="Port for the HTTP server (default: 8080)",
+    )
+    parser.add_argument(
+        "--api-key",
+        type=str,
+        default=None,
+        help="Require this key as 'Authorization: Bearer <key>' on every "
+        "endpoint except /health. Defaults to the LLMFORGE_API_KEY "
+        "environment variable. Required when --host is not loopback.",
+    )
+    parser.add_argument(
+        "--allow-model",
+        type=str,
+        action="append",
+        default=[],
+        metavar="MODEL",
+        help="Also serve this model (repeatable). Requests naming a model "
+        "that is neither --model nor listed here are rejected instead of "
+        "downloading it.",
     )
     parser.add_argument(
         "--allowed-origins",
@@ -2026,6 +2094,9 @@ def main():
         help="Use pipelining instead of tensor parallelism",
     )
     args = parser.parse_args()
+    args.api_key = resolve_api_key(args.api_key)
+    # Refuse the dangerous configuration before loading any model.
+    validate_bind(args.host, args.api_key)
     if torch.cuda.is_available():
         wired_limit = 0
         pass
