@@ -51,6 +51,18 @@ This is the Next version in development. The latest release is
 
 ### Changed
 
+- **Server authentication and model allowlist (behaviour change).**
+  The HTTP server still binds 127.0.0.1 by default and needs no key
+  there. Binding beyond loopback (`--host 0.0.0.0`) now requires a
+  key — `--api-key` or `LLMFORGE_API_KEY`, sent by clients as
+  `Authorization: Bearer <key>` — and refuses to start without one.
+  Requests may only name the startup model or models listed with
+  `--allow-model`; naming anything else (including via
+  `draft_model`/`adapters`) is a 400 instead of a download. Anyone
+  running an exposed server without a key, or swapping models per
+  request, needs the new flags. The code connection method
+  (`InferenceEngine`) is unchanged.
+
 - Weights keep their checkpoint storage dtype instead of being
   upcast to float32: a bf16/fp16 checkpoint stays bf16/fp16 in RAM
   (resident and streamed), float32 stays float32. Granite MoE
