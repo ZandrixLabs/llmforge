@@ -7,13 +7,15 @@
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-LLMForge%20Commercial-orange)](LICENSE)
 
-**Version note:** the latest release on PyPI is **0.2.1**, and
-`pip install zandrix-llmforge` gets you that. This README is from
-the development branch (**Next**, unreleased), so some of what it
-describes — `memory_budget` streaming in particular, and the numbers
-that go with it — is not in 0.2.1 yet. To try the Next code, install
-from source (below). Everything else here works the same in 0.2.1
-unless a section says otherwise.
+**Version note:** **0.3.0** is frozen on the development branch
+for release on 2026-12-24, and this README describes it. It is
+not on PyPI yet: the latest release on PyPI is still **0.2.1**,
+and `pip install zandrix-llmforge` gets you 0.2.1 until the
+publish step completes. Some of what this README describes —
+`memory_budget` streaming in particular, and the numbers that go
+with it — is not in 0.2.1. To try the frozen 0.3.0 code before
+publish, install from source (below). Anything after 0.3.0 is
+Next, unreleased.
 
 LLMForge runs Hugging Face language models on PyTorch. CPU is the path we've verified end to end on real checkpoints; CUDA, Apple MPS and TPU (via torch-xla) are implemented through the same `device=` argument but haven't been run on real hardware by us yet, and we'd rather say that up front. On top of inference there's an RL self-improvement layer for people who want the model to critique and revise its own output. You can use it from Python, from the `llmforge` command line, or through its HTTP server.
 
@@ -54,7 +56,7 @@ that command, so zandrix-llmforge itself has to come from the second
 one. On macOS and Windows the plain install is already CPU/MPS-sized,
 so no extra step is needed there.
 
-Or install from source if you want Next, the unreleased development version described in this README:
+Or install from source if you want the frozen 0.3.0 code described in this README before it is published:
 
 ```sh
 git clone https://github.com/ZandrixLabs/llmforge.git
