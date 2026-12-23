@@ -8,6 +8,34 @@ API](https://platform.openai.com/docs/api-reference).
 > The LLMForge server is not recommended for production as it only implements
 > basic security checks.
 
+> [!WARNING]
+> Binding beyond localhost requires an API key, and requests can
+> only use models named at startup. See "Authentication and which
+> models are served" below.
+
+## Authentication and which models are served
+
+The server still binds to 127.0.0.1 by default and needs no key
+there. If you bind it to another interface (`--host 0.0.0.0`), you
+now have to set a key first: `--api-key <key>` or the
+`LLMFORGE_API_KEY` environment variable, and clients send it as
+`Authorization: Bearer <key>`, the same header OpenAI clients
+already send. Without a key, a non-loopback bind refuses to start.
+When a key is set, every endpoint except `/health` requires it.
+
+Requests can only use the model you started the server with (add
+more with `--allow-model`, repeatable); naming a new model in a
+request no longer downloads it, and the same goes for
+`draft_model` and `adapters`, which are set at startup
+(`--draft-model`, `--adapter-path`). We made this change because an
+exposed, unauthenticated port let anyone who could reach it make
+your machine download and load a checkpoint of their choosing.
+
+This is still a basic check, not a production security boundary:
+use a long random key, don't combine an exposed server with
+`--trust-remote-code`, and put a reverse proxy with TLS in front of
+it if it leaves a network you trust.
+
 Start the server with: 
 
 ```shell
@@ -97,15 +125,15 @@ curl localhost:8080/v1/chat/completions \
   corresponding log probabilities to return for each output in the generated
   sequence. If set, this can be any value between 1 and 10, inclusive.
 
-- `model`: (Optional) A string path to a local model or Hugging Face repo id.
-  If the path is local is must be relative to the directory the server was
-  started in.
+- `model`: (Optional) The startup model (`--model`) or one named with
+  `--allow-model`. Anything else is rejected with a 400; requests no
+  longer download models.
 
-- `adapters`: (Optional) A string path to low-rank adapters. The path must be
-  relative to the directory the server was started in.
+- `adapters`: Only the adapter set at startup with `--adapter-path`;
+  requests cannot name an adapter path.
 
-- `draft_model`: (Optional) Specifies a smaller model to use for speculative
-  decoding. Set to `null` to unload.
+- `draft_model`: Only the draft model set at startup with
+  `--draft-model`. Set to `null` to unload.
 
 - `num_draft_tokens`: (Optional) The number of draft tokens the draft model
   should predict at once. Defaults to `3`.
