@@ -61,6 +61,14 @@ hardware, and the OLMoE streamed run covered 5 questions, not
 
 ### Changed
 
+- Packaging declares what the code and tooling actually use:
+  `huggingface-hub` is now a direct dependency (the server,
+  `manage`, and upload helpers import it; it previously arrived
+  only through transformers), a `docs` extra carries
+  mkdocs/mkdocs-material/pymdown-extensions, and `pytest-cov`
+  joins the `test` and `dev` extras. Server docs now list
+  `--api-key` / `--allow-model` in the options table and state
+  plainly that a set key is checked (401 without it).
 - **Server authentication and model allowlist (behaviour change).**
   The HTTP server still binds 127.0.0.1 by default and needs no key
   there. Binding beyond loopback (`--host 0.0.0.0`) now requires a

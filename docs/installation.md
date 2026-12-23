@@ -58,10 +58,11 @@ pip install torch --index-url https://download.pytorch.org/whl/cu121
 
 ### Optional extras
 
-The extras defined in `pyproject.toml` are `train`, `evaluate`, `test`, and `dev`:
+The extras defined in `pyproject.toml` are `train`, `evaluate`, `test`, `docs`, and `dev` (the `docs` extra and `pytest-cov` in `test`/`dev` are new in 0.3.0, frozen for 2026-12-24 and not on PyPI yet; 0.2.1 does not have them):
 
 ```bash
 pip install "zandrix-llmforge[train]"   # datasets, tqdm, accelerate
+pip install "zandrix-llmforge[docs]"    # mkdocs + material theme (0.3.0, unreleased)
 pip install "zandrix-llmforge[dev]"     # test/train tools plus ruff, mypy
 ```
 

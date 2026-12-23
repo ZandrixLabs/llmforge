@@ -1,5 +1,9 @@
 # Server Guide
 
+> Version note: `--api-key` / `--allow-model` below are part of
+> 0.3.0, frozen for release on 2026-12-24 and not on PyPI yet.
+> The latest PyPI release, 0.2.1, does not have them.
+
 If you want other applications to talk to a model over HTTP, this
 is the way in: an HTTP server with OpenAI-style endpoints. There's
 no Python `serve()` helper today, so you start it from the CLI:
@@ -57,8 +61,11 @@ curl -X POST http://localhost:8080/v1/chat/completions \
 ```
 
 The OpenAI Python SDK works too — just point `base_url` at the
-server. We don't check the API key, but the SDK insists on a
-non-empty value, so pass anything:
+server. On localhost with no key set, the SDK still insists on a
+non-empty `api_key`, so pass any placeholder. If you set
+`--api-key` / `LLMFORGE_API_KEY` (required beyond loopback), pass
+that real key instead — the server checks it on every endpoint
+except `/health` and returns 401 without it:
 
 ```python
 from openai import OpenAI
@@ -83,6 +90,8 @@ The ones most people actually touch, with defaults from
 | `--model` | none | Model path or Hugging Face repo |
 | `--host` | `127.0.0.1` | Host to bind |
 | `--port` | `8080` | Port to listen on |
+| `--api-key` | none (or `LLMFORGE_API_KEY`) | Require `Authorization: Bearer <key>` on every endpoint except `/health`; required when `--host` is not loopback, and the server refuses to start without one there |
+| `--allow-model` | none, repeatable | Also serve this model; requests naming a model that is neither `--model` nor listed here are rejected (400) instead of downloading it |
 | `--adapter-path` | none | LoRA adapter weights/config |
 | `--allowed-origins` | `*` | CORS origins, comma-separated |
 | `--temp` | `0.0` | Default sampling temperature |
