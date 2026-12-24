@@ -6,8 +6,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-This is the Next version in development. The latest release is
-0.2.1 (below); nothing in this section is on PyPI yet.
+Nothing yet. Work after 0.3.0 lands here and is Next, unreleased,
+until it ships.
+
+## [0.3.0] - 2026-12-24
+
+Frozen on 2026-12-23 for the 2026-12-24 release. At freeze time
+this version is not on PyPI yet: the latest release on PyPI is
+still 0.2.1 (below), and `pip install zandrix-llmforge` still
+gives you 0.2.1 until the publish step completes. CUDA, MPS and
+TPU runtime is implemented but still unverified on real
+hardware, and the OLMoE streamed run covered 5 questions, not
+570. CPU is the verified device.
 
 ### Added
 
@@ -51,6 +61,26 @@ This is the Next version in development. The latest release is
 
 ### Changed
 
+- Packaging declares what the code and tooling actually use:
+  `huggingface-hub` is now a direct dependency (the server,
+  `manage`, and upload helpers import it; it previously arrived
+  only through transformers), a `docs` extra carries
+  mkdocs/mkdocs-material/pymdown-extensions, and `pytest-cov`
+  joins the `test` and `dev` extras. Server docs now list
+  `--api-key` / `--allow-model` in the options table and state
+  plainly that a set key is checked (401 without it).
+- **Server authentication and model allowlist (behaviour change).**
+  The HTTP server still binds 127.0.0.1 by default and needs no key
+  there. Binding beyond loopback (`--host 0.0.0.0`) now requires a
+  key — `--api-key` or `LLMFORGE_API_KEY`, sent by clients as
+  `Authorization: Bearer <key>` — and refuses to start without one.
+  Requests may only name the startup model or models listed with
+  `--allow-model`; naming anything else (including via
+  `draft_model`/`adapters`) is a 400 instead of a download. Anyone
+  running an exposed server without a key, or swapping models per
+  request, needs the new flags. The code connection method
+  (`InferenceEngine`) is unchanged.
+
 - Weights keep their checkpoint storage dtype instead of being
   upcast to float32: a bf16/fp16 checkpoint stays bf16/fp16 in RAM
   (resident and streamed), float32 stays float32. Granite MoE
@@ -65,9 +95,11 @@ This is the Next version in development. The latest release is
 - Checkpoint code no longer runs by default: `trust_remote_code`
   defaults to False, and a config asking for a local model file is
   refused unless you opt in.
-- README and docs now label 0.2.1 as the latest release and the
-  Next version as unreleased, so unreleased streaming work is not
-  presented as installable. The OLMoE benchmark scope is stated
+- README and docs label versions as they stand at freeze: 0.3.0
+  frozen for release and not on PyPI yet, 0.2.1 still the latest
+  release on PyPI until publish, and anything after 0.3.0 as
+  Next, unreleased — so unreleased work is not presented as
+  installable. The OLMoE benchmark scope is stated
   plainly (5 questions, not 570), quantization claims are scoped
   to what was measured, and CPU is the verified device —
   CUDA/MPS/TPU runtime is still unverified on real hardware.

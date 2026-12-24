@@ -1,5 +1,9 @@
 # Server Guide
 
+> Version note: `--api-key` / `--allow-model` below are part of
+> 0.3.0, frozen for release on 2026-12-24 and not on PyPI yet.
+> The latest PyPI release, 0.2.1, does not have them.
+
 If you want other applications to talk to a model over HTTP, this
 is the way in: an HTTP server with OpenAI-style endpoints. There's
 no Python `serve()` helper today, so you start it from the CLI:
@@ -14,9 +18,13 @@ change that, and `llmforge server --help` has the full option list —
 sampling defaults like `--temp`, `--top-p`, `--max-tokens`, prompt
 cache size, `--adapter-path`, `--allowed-origins`, and so on.
 
-> The server has no authentication. It only implements basic
-> security checks, so don't expose it to the internet as-is. Put
-> something in front of it if it needs to be reachable.
+> Binding beyond localhost requires an API key (`--api-key` or
+> `LLMFORGE_API_KEY`; clients send `Authorization: Bearer <key>`),
+> and requests can only use the startup model plus any named with
+> `--allow-model` — naming a new model no longer downloads it.
+> Localhost needs no key. This is a basic check, not a production
+> security boundary; put a reverse proxy with TLS in front of it
+> if it leaves a network you trust.
 
 We verified this 2026-12-16 on CPU with Qwen2.5-0.5B-Instruct:
 `/health`, `/version`, `/v1/models`, `/v1/chat/completions` and
@@ -53,8 +61,11 @@ curl -X POST http://localhost:8080/v1/chat/completions \
 ```
 
 The OpenAI Python SDK works too — just point `base_url` at the
-server. We don't check the API key, but the SDK insists on a
-non-empty value, so pass anything:
+server. On localhost with no key set, the SDK still insists on a
+non-empty `api_key`, so pass any placeholder. If you set
+`--api-key` / `LLMFORGE_API_KEY` (required beyond loopback), pass
+that real key instead — the server checks it on every endpoint
+except `/health` and returns 401 without it:
 
 ```python
 from openai import OpenAI
@@ -79,6 +90,8 @@ The ones most people actually touch, with defaults from
 | `--model` | none | Model path or Hugging Face repo |
 | `--host` | `127.0.0.1` | Host to bind |
 | `--port` | `8080` | Port to listen on |
+| `--api-key` | none (or `LLMFORGE_API_KEY`) | Require `Authorization: Bearer <key>` on every endpoint except `/health`; required when `--host` is not loopback, and the server refuses to start without one there |
+| `--allow-model` | none, repeatable | Also serve this model; requests naming a model that is neither `--model` nor listed here are rejected (400) instead of downloading it |
 | `--adapter-path` | none | LoRA adapter weights/config |
 | `--allowed-origins` | `*` | CORS origins, comma-separated |
 | `--temp` | `0.0` | Default sampling temperature |

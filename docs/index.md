@@ -6,11 +6,14 @@ title: Home
 
 LLM inference on PyTorch, with an RL self-improvement layer on top.
 
-**Version note:** the latest release on PyPI is **0.2.1**. These
-docs describe **Next**, the unreleased development version, so
-`memory_budget` streaming and its benchmark numbers are not in the
-0.2.1 install yet. `pip install zandrix-llmforge` gives you 0.2.1;
-installing from source gives you Next.
+**Version note:** **0.3.0** is frozen for release on
+2026-12-24 and these docs describe it. It is not on PyPI yet:
+the latest release on PyPI is still **0.2.1**, so
+`memory_budget` streaming and its benchmark numbers are not in
+the 0.2.1 install. `pip install zandrix-llmforge` gives you
+0.2.1 until the publish step completes; installing from source
+gives you the frozen 0.3.0 code. Anything after 0.3.0 is Next,
+unreleased.
 
 First, where this came from: LLMForge started as a clone of [mlx-lm](https://github.com/ml-explore/mlx-lm) by the MLX community and the Apple MLX team. The code that used the `mlx` package was changed to use PyTorch instead, so it runs on PyTorch across devices. CPU is verified end to end; CUDA, MPS and TPU (via torch-xla) are implemented but not yet verified on real hardware. Credit for the foundation goes to the mlx-lm community — see the acknowledgements page.
 
@@ -42,7 +45,7 @@ pip install zandrix-llmforge
 
 Keep those as two separate commands — `--index-url` replaces PyPI for that command, so zandrix-llmforge itself has to come from the second one. On macOS and Windows the plain install is already CPU/MPS-sized, so no extra step is needed there.
 
-Or install from source for Next (unreleased):
+Or install from source for the frozen 0.3.0 code before publish:
 
 ```bash
 git clone https://github.com/ZandrixLabs/llmforge.git
