@@ -5,10 +5,11 @@ Modified from:
 https://github.com/vllm-project/vllm/blob/main/vllm/tool_parsers/glm4_moe_tool_parser.py
 """
 
-import ast
 import json
 import shlex
 from typing import Any
+
+from ._values import deserialize_value as _deserialize
 
 try:
     import regex as re
@@ -42,17 +43,6 @@ def _get_string_arg_names(tool_name: str, tools: list[Any] | None) -> set[str]:
     return set()
 
 
-def _deserialize(value: str) -> Any:
-    try:
-        return json.loads(value)
-    except Exception:
-        pass
-
-    try:
-        return ast.literal_eval(value)
-    except Exception:
-        pass
-    return value
 
 
 # Normalize argument values based on tool schema types.
@@ -81,7 +71,7 @@ def _normalize_arguments(
 def _parse_json_tool_call(text: str, tools: list[Any] | None):
     try:
         parsed = json.loads(text.strip())
-    except Exception:
+    except json.JSONDecodeError:
         return None
 
     if isinstance(parsed, list) and parsed:

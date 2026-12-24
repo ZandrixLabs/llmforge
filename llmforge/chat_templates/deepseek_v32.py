@@ -68,8 +68,14 @@ tool_output_template: str = "\n<result>{content}</result>"
 def to_json(value: Any) -> str:
     try:
         return json.dumps(value, ensure_ascii=False)
-    except:
-        return json.dumps(value, ensure_ascii=True)
+    except (TypeError, ValueError):
+        # Non-serializable or circular values: fall back to their
+        # string form instead of failing the whole template render.
+        # A bare except here also swallowed KeyboardInterrupt.
+        try:
+            return json.dumps(value, ensure_ascii=True, default=str)
+        except (TypeError, ValueError):
+            return json.dumps(str(value), ensure_ascii=True)
 
 
 def tools_from_openai_format(tools):
