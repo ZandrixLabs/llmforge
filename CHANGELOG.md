@@ -6,8 +6,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Nothing yet. Work after 0.3.0 lands here and is Next, unreleased,
-until it ships.
+Work after 0.3.0 lands here and is Next, unreleased, until it ships.
+
+### Changed
+
+- The glm47, kimi_k2 and longcat tool parsers now share one
+  tool-argument decoder (`tool_parsers/_values.py`) instead of three
+  identical copies, and it catches only the expected parse failures.
+  Behaviour is unchanged: JSON first, Python literal second, raw
+  string otherwise. `deepseek_v32.to_json` no longer uses a bare
+  `except:` that also swallowed KeyboardInterrupt.
 
 ## [0.3.0] - 2026-12-24
 
