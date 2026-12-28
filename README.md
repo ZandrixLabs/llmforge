@@ -7,15 +7,7 @@
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-LLMForge%20Commercial-orange)](LICENSE)
 
-**Version note:** **0.3.0** is frozen on the development branch
-for release on 2026-12-24, and this README describes it. It is
-not on PyPI yet: the latest release on PyPI is still **0.2.1**,
-and `pip install zandrix-llmforge` gets you 0.2.1 until the
-publish step completes. Some of what this README describes —
-`memory_budget` streaming in particular, and the numbers that go
-with it — is not in 0.2.1. To try the frozen 0.3.0 code before
-publish, install from source (below). Anything after 0.3.0 is
-Next, unreleased.
+Latest release: **0.3.0**, on PyPI as `zandrix-llmforge`. This README describes 0.3.0. Work after it is Next, unreleased, and labelled that way where it appears.
 
 LLMForge runs Hugging Face language models on PyTorch. CPU is the path we've verified end to end on real checkpoints; CUDA, Apple MPS and TPU (via torch-xla) are implemented through the same `device=` argument but haven't been run on real hardware by us yet, and we'd rather say that up front. On top of inference there's an RL self-improvement layer for people who want the model to critique and revise its own output. You can use it from Python, from the `llmforge` command line, or through its HTTP server.
 
@@ -33,7 +25,7 @@ The RL engine doesn't fine-tune anything. It generates, scores the output, and t
 
 ## Installation
 
-Install the latest release (0.2.1) from PyPI:
+Install the latest release, 0.3.0, from PyPI:
 
 ```sh
 pip install zandrix-llmforge
@@ -56,7 +48,7 @@ that command, so zandrix-llmforge itself has to come from the second
 one. On macOS and Windows the plain install is already CPU/MPS-sized,
 so no extra step is needed there.
 
-Or install from source if you want the frozen 0.3.0 code described in this README before it is published:
+Or install from source if you want the development branch. It is unreleased; `main` matches 0.3.0:
 
 ```sh
 git clone https://github.com/ZandrixLabs/llmforge.git
