@@ -793,6 +793,11 @@ def stream_generate(
             (token, logprobs, False) for token, logprobs in token_generator
         )
     else:
+        if kwargs.pop("input_embeddings", None) is not None:
+            raise ValueError(
+                "input_embeddings (image input) with a draft model "
+                "is not supported yet."
+            )
         kwargs.pop("max_kv_size", None)
         kwargs.pop("prompt_progress_callback", None)
         token_generator = speculative_generate_step(

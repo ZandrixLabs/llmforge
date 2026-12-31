@@ -136,7 +136,7 @@ message. Better that than an OOM kill halfway through generation.
 - Quantized experts work too: `bits=4`/`bits=8` with
   `memory_budget` stores MoE experts packed in the cache
   (group-wise affine, group 64). The trunk stays at checkpoint
-  dtype, and dense qwen2/qwen3 layer streaming rejects `bits < 16`
+  dtype, and dense qwen2/qwen3/idefics3 layer streaming rejects `bits < 16`
   clearly. Adapters, `offload=True`, and tensor parallelism don't
   combine with `memory_budget` — each is an explicit error, not
   something we silently ignore.

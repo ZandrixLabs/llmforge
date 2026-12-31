@@ -10,6 +10,26 @@ Work after 0.3.0 lands here and is Next, unreleased, until it ships.
 
 ### Added
 
+- Vision input, first multimodal stage: `idefics3` checkpoints
+  (SmolVLM) load with their vision tower and connector, and
+  accept images through both connection methods —
+  `InferenceEngine.chat` content parts (`{"type": "image", ...}`,
+  path/PIL/bytes/data URI) and server chat completions
+  (`image_url` data URI; remote URLs are refused, not fetched).
+  Preprocessing follows the checkpoint's
+  `preprocessor_config.json` (resize, tile splitting plus a
+  global tile, normalize). The text decoder also streams under
+  `memory_budget` like dense Qwen, with the vision tower resident
+  as trunk. Sending an image to a text-only model, including
+  VLM families we do not run vision for yet (`qwen2_vl`,
+  `gemma3`, `pixtral`), is a clear error — images are never
+  silently dropped. Verified on CPU with
+  `HuggingFaceTB/SmolVLM-256M-Instruct` (~500 MB): greedy answer
+  on a test image matches transformers exactly, resident and
+  streamed (`memory_budget=0.6`) alike, code API and HTTP server.
+  About 25 s per 1024x512 image on our CPU test machine, mostly
+  vision encoding. Pillow is now a declared dependency.
+  CUDA/MPS/TPU vision is unverified on real hardware.
 - Hugging Face ids work the same from both connection methods:
   `InferenceEngine(..., revision=...)` pins a branch, tag or
   commit like transformers, and the API server gained
@@ -19,7 +39,7 @@ Work after 0.3.0 lands here and is Next, unreleased, until it ships.
   resident. Bad budgets fail at server startup. New guide:
   `docs/guides/huggingface.md`, including an honest table of
   which transformers task types work today (text generation;
-  VLM checkpoints run text-only, vision/speech not yet).
+  speech not yet; vision landed in the entry above).
 
 ### Changed
 

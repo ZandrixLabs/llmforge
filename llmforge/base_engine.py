@@ -135,7 +135,8 @@ class BaseEngine:
             memory_budget: Memory budget as a float in GB (e.g. 8.0).
                 Passing it selects the separate streaming load path
                 (MoE experts for granitemoe/olmoe, dense transformer
-                layers for qwen2/qwen3); None (the default) is the
+                layers for qwen2/qwen3 and the idefics3 text decoder);
+                None (the default) is the
                 existing resident path. The budget is GB of the
                 selected device's memory: system RAM on cpu, VRAM on
                 cuda, MPS unified memory, TPU HBM — streamed weights
