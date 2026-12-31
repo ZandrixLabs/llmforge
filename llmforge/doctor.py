@@ -40,7 +40,7 @@ def _warnings(deps):
     warnings = []
     for name, minimum in _MIN_VERSIONS.items():
         version = deps.get(name)
-        if not version or version == "installed":
+        if not version or version.startswith("installed"):
             continue
         if _version_tuple(version) < minimum:
             want = ".".join(str(n) for n in minimum)
@@ -61,27 +61,31 @@ def _dep_version(name):
         from importlib.metadata import version
 
         return version(name)
-    except Exception:
-        return "installed"
+    except Exception as e:
+        # Doctor is diagnostic output: name the failure instead of
+        # reporting a bare "installed" that hides a broken install.
+        return f"installed (version lookup failed: {type(e).__name__}: {e})"
 
 
 def _torch_devices():
     """Best-effort device summary; only called when torch is installed."""
     try:
         import torch
-    except Exception:
-        return {}
+    except Exception as e:
+        return {"error": f"torch import failed: {type(e).__name__}: {e}"}
     devices = {"cpu": True}
     try:
         devices["cuda"] = bool(torch.cuda.is_available())
         if devices["cuda"]:
             devices["cuda_device"] = torch.cuda.get_device_name(0)
-    except Exception:
+    except Exception as e:
         devices["cuda"] = False
+        devices["cuda_error"] = f"{type(e).__name__}: {e}"
     try:
         devices["mps"] = bool(torch.backends.mps.is_available())
-    except Exception:
+    except Exception as e:
         devices["mps"] = False
+        devices["mps_error"] = f"{type(e).__name__}: {e}"
     return devices
 
 

@@ -1,6 +1,7 @@
 # Copyright © 2023-2024 Apple Inc.
 
 import copy
+import logging
 from typing import Any, Dict, List, Optional
 
 import torch
@@ -9,6 +10,8 @@ import torch.nn as nn
 from .utils import tree_flatten, tree_map, tree_unflatten
 
 from .base import create_causal_mask
+
+logger = logging.getLogger(__name__)
 
 
 def make_prompt_cache(
@@ -68,7 +71,17 @@ def load_prompt_cache(file_name, return_metadata=False):
 
         with safe_open(file_name, framework="pt") as f:
             metadata = f.metadata()
-    except Exception:
+    except Exception as e:
+        # Labelled fallback: without metadata we cannot rebuild the
+        # cache objects, so the raw tensors are returned below. Say
+        # so instead of silently changing the return type.
+        logger.warning(
+            "Could not read prompt-cache metadata from %s (%s: %s); "
+            "returning the raw tensors instead of cache objects.",
+            file_name,
+            type(e).__name__,
+            e,
+        )
         metadata = {}
 
     # Reconstruct cache objects
