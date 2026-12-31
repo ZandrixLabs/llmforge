@@ -46,6 +46,7 @@ dependencies = [
     "psutil>=5.9.0",
     "nltk>=3.8.0",
     "regex",
+    "Pillow>=9.0",
 ]
 
 [project.scripts]

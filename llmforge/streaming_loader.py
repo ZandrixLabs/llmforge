@@ -9,8 +9,9 @@ Supported families, each with an explicit layout mapping below:
 Granite MoE (``granitemoe``, fused stacked
 ``input_linear``/``output_linear`` experts) and OLMoE (``olmoe``,
 separate ``gate_proj``/``up_proj``/``down_proj`` per expert) stream
-routed experts; dense Qwen (``qwen2``/``qwen3``) streams whole
-transformer layers. The resident trunk (embeddings, final norm,
+routed experts; dense Qwen (``qwen2``/``qwen3``) and the
+idefics3/SmolVLM text decoder stream whole transformer layers
+(the vision tower and connector stay resident trunk). The resident trunk (embeddings, final norm,
 untied ``lm_head``; plus attention/routers/norms for MoE) loads in
 the checkpoint's storage dtype (bf16/fp16 checkpoints stay
 bf16/fp16, float32 stays float32, matching the resident path);
@@ -53,8 +54,14 @@ from .weight_store import WeightStore
 # separately in streaming_stats().
 RESERVE_BYTES = 256 * 1024**2
 
-SUPPORTED_MODEL_TYPES = ("granitemoe", "olmoe", "qwen2", "qwen3")
-DENSE_MODEL_TYPES = ("qwen2", "qwen3")
+SUPPORTED_MODEL_TYPES = ("granitemoe", "olmoe", "qwen2", "qwen3", "idefics3")
+DENSE_MODEL_TYPES = ("qwen2", "qwen3", "idefics3")
+# Where each dense family's streamable transformer layers live.
+_DENSE_LAYER_PREFIX = {
+    "qwen2": "model.layers",
+    "qwen3": "model.layers",
+    "idefics3": "model.text_model.layers",
+}
 
 
 # llmforge device name -> where its memory lives, for stats/docs.
@@ -547,6 +554,9 @@ class _StreamingDenseLayer(nn.Module):
         object.__setattr__(self, "_placeholders", placeholders)
         self.num_attention_heads = getattr(block, "num_attention_heads", None)
         self.hidden_size = getattr(block, "hidden_size", None)
+        # LlamaModel.forward reads this off each layer to pick the
+        # attention mask (idefics3 text decoder).
+        self.use_sliding = getattr(block, "use_sliding", False)
 
     def forward(self, x, mask=None, cache=None):
         if self.training:
@@ -570,15 +580,18 @@ class _StreamingDenseLayer(nn.Module):
 
 def _load_dense_streaming_model(model_path, config, model_type, budget_bytes,
                                 cache_bytes, memory_budget, device_name, device):
-    """Dense Qwen: trunk resident, transformer layers streamed.
+    """Dense model: trunk resident, transformer layers streamed.
 
     The expected checkpoint layout is derived from the model class
-    itself: every parameter under ``model.layers.{i}.`` is streamed,
-    everything else (embeddings, final norm, untied lm_head) is
-    resident trunk. A checkpoint tensor that is neither a model
-    parameter, a tied ``lm_head.weight``, nor a qwen2 rotary
-    ``inv_freq`` buffer (dropped by that model's ``sanitize`` on the
-    resident path) is a clear error.
+    itself: every parameter under the family's layer prefix
+    (``model.layers.{i}.`` for qwen2/qwen3,
+    ``model.text_model.layers.{i}.`` for idefics3, whose vision
+    tower and connector are trunk) is streamed, everything else
+    (embeddings, final norm, untied lm_head) is resident trunk. A
+    checkpoint tensor that is neither a model parameter, a tied
+    ``lm_head.weight``, nor a qwen2 rotary ``inv_freq`` buffer
+    (dropped by that model's ``sanitize`` on the resident path) is
+    a clear error.
     """
     from .utils import _get_classes
 
@@ -596,13 +609,22 @@ def _load_dense_streaming_model(model_path, config, model_type, budget_bytes,
     finally:
         torch.set_default_dtype(previous_dtype)
 
-    num_layers = len(model.model.layers)
+    layer_prefix = _DENSE_LAYER_PREFIX[model_type]
+    layers_module = model.get_submodule(layer_prefix)
+    num_layers = len(layers_module)
+    prefix_parts = layer_prefix.split(".")
     layer_params = [[] for _ in range(num_layers)]  # (relative name, full name)
     trunk_params = []
     for name, param in model.named_parameters():
         parts = name.split(".")
-        if parts[:2] == ["model", "layers"] and parts[2].isdigit():
-            layer_params[int(parts[2])].append((".".join(parts[3:]), name))
+        if (
+            parts[: len(prefix_parts)] == prefix_parts
+            and parts[len(prefix_parts)].isdigit()
+        ):
+            layer = int(parts[len(prefix_parts)])
+            layer_params[layer].append(
+                (".".join(parts[len(prefix_parts) + 1:]), name)
+            )
         else:
             trunk_params.append(name)
         if name not in store:
@@ -693,9 +715,9 @@ def _load_dense_streaming_model(model_path, config, model_type, budget_bytes,
 
         return prefetch
 
-    for layer_idx, block in enumerate(list(model.model.layers)):
+    for layer_idx, block in enumerate(list(layers_module)):
         _materialize_rope_buffers(block, device)
-        model.model.layers[layer_idx] = _StreamingDenseLayer(
+        layers_module[layer_idx] = _StreamingDenseLayer(
             block, providers[layer_idx], prefetch_for_layer(layer_idx)
         )
 
@@ -781,7 +803,7 @@ def load_streaming_model(model_path, memory_budget, expert_cache=None,
             f"memory_budget streaming currently supports only "
             f"{', '.join(SUPPORTED_MODEL_TYPES)} models (MoE expert "
             f"streaming for granitemoe/olmoe, dense layer streaming "
-            f"for qwen2/qwen3); got model_type={model_type!r}. Other "
+            f"for qwen2/qwen3/idefics3); got model_type={model_type!r}. Other "
             "families are not streamed yet — load without "
             "memory_budget for the resident path."
         )
@@ -789,7 +811,7 @@ def load_streaming_model(model_path, memory_budget, expert_cache=None,
         if bits < 16:
             raise ValueError(
                 "memory_budget streaming with bits < 16 quantizes MoE "
-                "experts (granitemoe/olmoe); dense qwen2/qwen3 layer "
+                "experts (granitemoe/olmoe); dense qwen2/qwen3/idefics3 layer "
                 "streaming does not support bits < 16 yet. Use bits=16 "
                 "for dense streaming, or load without memory_budget "
                 "for quantized dense layers."
@@ -925,6 +947,9 @@ def load_streaming(path_or_hf_repo, memory_budget, expert_cache=None,
         model_config=model_config, device=device, bits=bits,
         group_size=group_size,
     )
+    from .vision import attach_vision_config
+
+    attach_vision_config(model, model_path)
     tokenizer = load_tokenizer(
         model_path, tokenizer_config, eos_token_ids=config.get("eos_token_id")
     )

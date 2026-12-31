@@ -36,7 +36,8 @@ class InferenceEngine(BaseEngine):
         probs = F.softmax(logits, dim=-1)
         return torch.multinomial(probs, num_samples=1).item()
 
-    def _generate_ids(self, input_ids, max_tokens, temperature):
+    def _generate_ids(self, input_ids, max_tokens, temperature,
+                      input_embeddings=None):
         """Generate token ids through generate_step with a fresh KV cache.
 
         The prompt is prefilled once and each step after that forwards a
@@ -56,6 +57,7 @@ class InferenceEngine(BaseEngine):
                 max_tokens=max_tokens,
                 sampler=sampler,
                 prompt_cache=make_prompt_cache(self.model),
+                input_embeddings=input_embeddings,
             ):
                 if token_id in self.eos_token_ids:
                     break
@@ -69,6 +71,25 @@ class InferenceEngine(BaseEngine):
         return self.tokenizer.decode(generated, skip_special_tokens=True)
 
     def _chat_once(self, messages, tools, max_tokens, temperature):
+        from llmforge.vision import messages_have_images, prepare_vision_prompt
+
+        if messages_have_images(messages):
+            if tools:
+                raise ValueError(
+                    "image input with tools is not supported yet; "
+                    "send the image without tools, or the tools "
+                    "without the image."
+                )
+            input_ids, input_embeddings = prepare_vision_prompt(
+                self.model, self.tokenizer, messages
+            )
+            generated = self._generate_ids(
+                input_ids, max_tokens, temperature,
+                input_embeddings=input_embeddings,
+            )
+            return self.tokenizer.decode(
+                generated, skip_special_tokens=True
+            )
         kwargs = {"tools": tools} if tools else {}
         chat_prompt = self.tokenizer.apply_chat_template(
             messages, add_generation_prompt=True, tokenize=False, **kwargs
@@ -83,6 +104,12 @@ class InferenceEngine(BaseEngine):
 
     def chat(self, messages: List[dict], max_tokens: int = 128, temperature: float = 0.7, enable_thinking: bool = False, tools=None):
         """Chat format generation.
+
+        Content may be a string or OpenAI-style parts. Image parts
+        ({"type": "image", "image": path/PIL/bytes/data URI} or
+        {"type": "image_url", "image_url": {"url": "data:..."}})
+        work on vision models (idefics3/SmolVLM today); on a
+        text-only model they raise instead of being dropped.
 
         Without tools, returns the reply as a plain string (unchanged
         behaviour). With tools=[...] (OpenAI-style function schemas),

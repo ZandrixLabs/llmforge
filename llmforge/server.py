@@ -162,12 +162,31 @@ def process_message_content(messages):
     for message in messages:
         content = message.get("content", None)
         if isinstance(content, list):
-            text_fragments = [
-                fragment["text"] for fragment in content if fragment["type"] == "text"
-            ]
-            if len(text_fragments) != len(content):
-                raise ValueError("Only 'text' content type is supported.")
-            message["content"] = "".join(text_fragments)
+            if any(
+                fragment.get("type") in ("image", "image_url")
+                for fragment in content
+            ):
+                # Keep the parts structure for the chat template;
+                # the pixels themselves are handled by
+                # llmforge.vision before this is reached.
+                message["content"] = [
+                    {"type": "image"}
+                    if fragment.get("type") in ("image", "image_url")
+                    else {"type": "text", "text": fragment["text"]}
+                    for fragment in content
+                ]
+            else:
+                text_fragments = [
+                    fragment["text"]
+                    for fragment in content
+                    if fragment["type"] == "text"
+                ]
+                if len(text_fragments) != len(content):
+                    raise ValueError(
+                        "Only 'text', 'image' and 'image_url' content "
+                        "types are supported."
+                    )
+                message["content"] = "".join(text_fragments)
         elif content is None:
             message["content"] = ""
         if tool_calls := message.get("tool_calls", False):
@@ -419,6 +438,11 @@ class CompletionRequest:
     messages: List[Any]
     tools: Optional[List[Any]]
     role_mapping: Optional[Dict[str, Any]]
+    # Set by _tokenize for image requests: merged input embeddings
+    # for the prompt. Image requests bypass the prompt cache and
+    # batching, because identical <image> token ids can carry
+    # different pictures.
+    input_embeddings: Optional[Any] = None
 
 
 @dataclass
@@ -722,6 +746,39 @@ class ResponseGenerator:
             tools = request.tools
             role_mapping = request.role_mapping
 
+            from .vision import messages_have_images, prepare_vision_prompt
+
+            if messages_have_images(messages):
+                if tools:
+                    raise ValueError(
+                        "image input with tools is not supported yet; "
+                        "send the image without tools, or the tools "
+                        "without the image."
+                    )
+                if not tokenizer.has_chat_template:
+                    raise ValueError(
+                        "image input needs the checkpoint's chat "
+                        "template to place the <image> placeholder; "
+                        "this tokenizer has none."
+                    )
+                if self.model_provider.draft_model is not None:
+                    raise ValueError(
+                        "image input with a draft model (speculative "
+                        "decoding) is not supported yet."
+                    )
+                chat_template_args = self.model_provider.cli_args.chat_template_args
+                if args.chat_template_kwargs:
+                    chat_template_args = chat_template_args.copy()
+                    chat_template_args.update(args.chat_template_kwargs)
+                input_ids, input_embeddings = prepare_vision_prompt(
+                    self.model_provider.model,
+                    tokenizer,
+                    messages,
+                    template_kwargs=chat_template_args,
+                )
+                request.input_embeddings = input_embeddings
+                return input_ids
+
             if tokenizer.has_chat_template:
                 process_message_content(messages)
                 if tools and not tokenizer.has_tool_calling:
@@ -765,11 +822,18 @@ class ResponseGenerator:
 
         return True, prompt_checkpoint
 
-    def _is_batchable(self, args):
+    def _is_batchable(self, args, request=None):
         if not self.model_provider.is_batchable:
             return False
         if args.seed is not None:
             return False
+        if request is not None and request.request_type == "chat":
+            from .vision import messages_have_images
+
+            if messages_have_images(request.messages):
+                # Image prompts carry merged embeddings and must
+                # not share the token-keyed prompt cache.
+                return False
 
         return True
 
@@ -829,7 +893,7 @@ class ResponseGenerator:
                 if (
                     batch_generator is not None
                     and current_model == args.model
-                    and self._is_batchable(args)
+                    and self._is_batchable(args, request)
                 ):
                     try:
                         prompt = self._tokenize(current_tokenizer, request, args)
@@ -903,7 +967,7 @@ class ResponseGenerator:
                         rqueue.put(e)
                         continue
 
-                    if not self._is_batchable(args):
+                    if not self._is_batchable(args, request):
                         self._serve_single((rqueue, request, args))
                         continue
 
@@ -1034,17 +1098,28 @@ class ResponseGenerator:
             sampler = _make_sampler(args, tokenizer)
             logits_processors = _make_logits_processors(args)
 
-            # Load the KV cache
-            self.prompt_cache.log_cache_stats()
-            cache, rest = self.prompt_cache.fetch_nearest_cache(
-                self.model_provider.model_key, prompt
-            )
-            ctx.prompt_cache_count = len(prompt) - len(rest)
-            cache_key = prompt[:]
-            if cache is None:
+            # Load the KV cache. Image requests bypass it both
+            # ways: their prompt token ids are identical for
+            # different pictures, so a cached prefix would serve
+            # the wrong image.
+            input_embeddings = getattr(request, "input_embeddings", None)
+            if input_embeddings is not None:
                 cache = make_prompt_cache(self.model_provider.model)
-                if self.model_provider.draft_model is not None:
-                    cache += make_prompt_cache(self.model_provider.draft_model)
+                rest = prompt
+                ctx.prompt_cache_count = 0
+            else:
+                self.prompt_cache.log_cache_stats()
+                cache, rest = self.prompt_cache.fetch_nearest_cache(
+                    self.model_provider.model_key, prompt
+                )
+                ctx.prompt_cache_count = len(prompt) - len(rest)
+                if cache is None:
+                    cache = make_prompt_cache(self.model_provider.model)
+                    if self.model_provider.draft_model is not None:
+                        cache += make_prompt_cache(
+                            self.model_provider.draft_model
+                        )
+            cache_key = prompt[:]
 
             # Process the prompt and generate tokens
             for gen in stream_generate(
@@ -1059,6 +1134,7 @@ class ResponseGenerator:
                 num_draft_tokens=args.num_draft_tokens,
                 prompt_progress_callback=progress,
                 prefill_step_size=self.cli_args.prefill_step_size,
+                input_embeddings=input_embeddings,
             ):
                 rqueue.put(
                     Response(
@@ -1080,10 +1156,12 @@ class ResponseGenerator:
 
             rqueue.put(None)
 
-            # Save the KV cache again
-            self.prompt_cache.insert_cache(
-                self.model_provider.model_key, cache_key, cache
-            )
+            # Save the KV cache again (never for image requests:
+            # see the bypass above).
+            if input_embeddings is None:
+                self.prompt_cache.insert_cache(
+                    self.model_provider.model_key, cache_key, cache
+                )
 
         except Exception as e:
             rqueue.put(e)

@@ -40,13 +40,63 @@ Checkpoint Python code never runs unless you pass
 (server); `.py` files are not even downloaded without it.
 
 Streaming today covers MoE experts for `granitemoe` and `olmoe`
-and dense layers for `qwen2` and `qwen3`. Other families load
-resident and reject `memory_budget` with a clear error naming the
-model type. Verified on CPU with real checkpoints: Qwen3-0.6B and
+and dense layers for `qwen2`, `qwen3` and `idefics3` (the
+SmolVLM text decoder; its vision tower and connector stay
+resident). Other families load resident and reject
+`memory_budget` with a clear error naming the model type.
+Verified on CPU with real checkpoints: Qwen3-0.6B and
 Qwen2.5-0.5B-Instruct streamed answers match resident token for
 token, and Granite MoE streams under `memory_budget=2.0`.
 CUDA/MPS/TPU streaming is implemented but not yet verified on
 real hardware.
+
+## Images (image-text-to-text)
+
+`idefics3` checkpoints — SmolVLM — accept images. Both
+connection methods take OpenAI-style content parts:
+
+```python
+from llmforge import InferenceEngine
+
+engine = InferenceEngine(
+    "HuggingFaceTB/SmolVLM-256M-Instruct", device="cpu"
+)
+answer = engine.chat(
+    [{"role": "user", "content": [
+        {"type": "image", "image": "cat.jpg"},
+        {"type": "text", "text": "What is in this image?"},
+    ]}],
+    max_tokens=64, temperature=0,
+)
+```
+
+`image` can be a local path, a PIL image, raw bytes or a data
+URI. The API server takes the same parts in chat completions,
+with `image_url` holding a data URI
+(`data:image/png;base64,...`). Remote http(s) image URLs are
+refused rather than fetched — that is a deliberate SSRF guard,
+not a missing feature we forgot to mention. Image requests skip
+the server's prompt cache and batching, because two different
+pictures produce identical prompt token ids.
+
+Preprocessing follows the checkpoint's
+`preprocessor_config.json`: the image is resized, split into
+tiles plus one global tile, and normalized the way the model was
+trained. On CPU that is the slow part — SmolVLM-256M took about
+25 seconds for a 1024x512 image (9 tiles) on our test machine,
+most of it in the vision encoder. Text-only chat on the same
+model is unchanged.
+
+Verified on CPU with `HuggingFaceTB/SmolVLM-256M-Instruct`: a
+red circle on white, "Describe this image in one short
+sentence.", greedy — llmforge and transformers both answer
+"In this image there is a red circle.", resident and streamed
+(`memory_budget=0.6`) alike, through the code API and the HTTP
+server. Other VLM families (`qwen2_vl`, `gemma3`, `pixtral`,
+...) still run text-only, and sending them an image is a clear
+error naming the model type; the image is never silently
+dropped. CUDA/MPS/TPU vision is implemented through the same
+device placement as text but not yet verified on real hardware.
 
 ## Which model types work
 
@@ -56,7 +106,7 @@ pipeline taxonomy, honestly:
 | Task | Today |
 |---|---|
 | text-generation / chat | Yes, resident and (for the families above) streamed |
-| image-text-to-text (VLM) | Text side only: `qwen2_vl`, `gemma3`, `pixtral` and similar modules drop the vision tower and run the language model. Images are not accepted yet |
+| image-text-to-text (VLM) | Yes for `idefics3` (SmolVLM, verified above), resident and streamed. Other families (`qwen2_vl`, `gemma3`, `pixtral`, ...) run text-only and refuse images with a clear error |
 | image-to-text (captioning) | No (`blip` and similar are unsupported) |
 | automatic-speech-recognition | No (`whisper`, `wav2vec2` unsupported) |
 | text-to-speech / text-to-audio | No (`vits`, `speecht5` unsupported) |
@@ -65,7 +115,7 @@ pipeline taxonomy, honestly:
 
 Unsupported model types fail at load with
 `ValueError: Model type <type> not supported.` rather than
-half-loading. Multimodal support is planned in stages — vision
-input for the VLM language models first, then speech-to-text —
-and this page will say so when each stage actually works, with
-the checkpoint it was verified on.
+half-loading. Multimodal support is landing in stages — vision
+first (this page), then speech-to-text — and this page will say
+so when each stage actually works, with the checkpoint it was
+verified on.
