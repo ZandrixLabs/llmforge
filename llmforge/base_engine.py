@@ -112,6 +112,7 @@ class BaseEngine:
         expert_cache: Optional[float] = None,
         group_size: int = 64,
         trust_remote_code: bool = False,
+        revision: Optional[str] = None,
     ):
         """
         Args:
@@ -126,6 +127,10 @@ class BaseEngine:
             trust_remote_code: Execute Python code shipped in the
                 checkpoint (tokenizer/model_file). Default False:
                 loading a model must not run its code.
+            revision: Hugging Face branch, tag or commit to load,
+                as in transformers' from_pretrained(revision=...).
+                None loads the repo's default revision; ignored for
+                a local path.
             offload: Enable layer offloading (layers move GPU↔CPU on-the-fly)
             memory_budget: Memory budget as a float in GB (e.g. 8.0).
                 Passing it selects the separate streaming load path
@@ -148,6 +153,7 @@ class BaseEngine:
         self.bits = bits
         self.group_size = group_size
         self.model_name = model_name
+        self.revision = revision
         self.device = _validate_device(device) if device else _detect_device()
         self.memory_budget = memory_budget
         self.expert_cache = expert_cache
@@ -183,6 +189,7 @@ class BaseEngine:
             bits=bits,
             group_size=group_size,
             device=self.device if streaming else None,
+            revision=revision,
         )
         self.model.eval()
 
@@ -333,6 +340,7 @@ class BaseEngine:
         expert_cache: Optional[float] = None,
         group_size: int = 64,
         trust_remote_code: bool = False,
+        revision: Optional[str] = None,
     ):
         """
         Load any model (including 400B-500B param models) with automatic
@@ -364,6 +372,8 @@ class BaseEngine:
                 memory_budget=memory_budget,
                 expert_cache=expert_cache,
                 group_size=group_size,
+                trust_remote_code=trust_remote_code,
+                revision=revision,
             )
         if bits is None:
             bits = 4
@@ -383,6 +393,11 @@ class BaseEngine:
                 )
             from llmforge.offload import AccelerateOffload
 
+            if revision is not None:
+                raise ValueError(
+                    "revision is not supported with use_accelerate=True yet; "
+                    "load without use_accelerate to pin a revision."
+                )
             model, tokenizer = AccelerateOffload.load_model(model_name)
             engine = cls.__new__(cls)
             engine.model_name = model_name
@@ -401,5 +416,6 @@ class BaseEngine:
 
         return cls(
             model_name, device=device, bits=bits, offload=offload,
-            group_size=group_size,
+            group_size=group_size, trust_remote_code=trust_remote_code,
+            revision=revision,
         )

@@ -508,6 +508,24 @@ class ModelProvider:
                 "--pipeline (distributed pipeline/tensor sharding) is "
                 "not supported by the PyTorch server; run without it"
             )
+        # Streaming is opt-in per server process: the same float-GB
+        # memory_budget the code API takes. Validate before any
+        # download so a bad budget fails at startup, not per request.
+        self.memory_budget = getattr(cli_args, "memory_budget", None)
+        self.expert_cache = getattr(cli_args, "expert_cache", None)
+        self.device = getattr(cli_args, "device", None)
+        self.revision = getattr(cli_args, "revision", None)
+        if self.memory_budget is not None or self.expert_cache is not None:
+            from llmforge.expert_cache import validate_budgets
+
+            validate_budgets(self.memory_budget, self.expert_cache)
+        if self.device is not None and self.device not in (
+            "cpu", "cuda", "mps", "tpu",
+        ):
+            raise ValueError(
+                f"Unknown --device {self.device!r}. "
+                "Choose from: cpu, cuda, mps, tpu."
+            )
         self.pipeline_group = None
         self.tensor_group = None
         self.is_distributed = False
@@ -556,12 +574,20 @@ class ModelProvider:
                 self.cli_args.model,
                 adapter_path=adapter_path,
                 tokenizer_config=tokenizer_config,
+                revision=self.revision,
+                memory_budget=self.memory_budget,
+                expert_cache=self.expert_cache,
+                device=self.device,
             )
         else:
             model, tokenizer = load(
                 model_path,
                 adapter_path=adapter_path,
                 tokenizer_config=tokenizer_config,
+                revision=self.revision,
+                memory_budget=self.memory_budget,
+                expert_cache=self.expert_cache,
+                device=self.device,
             )
 
         if self.cli_args.use_default_chat_template:
@@ -1945,6 +1971,37 @@ def main():
         "--model",
         type=str,
         help="The path to the MLX model weights, tokenizer, and config",
+    )
+    parser.add_argument(
+        "--memory-budget",
+        type=float,
+        default=None,
+        metavar="GB",
+        help="Stream weights under this memory budget in GB "
+        "(e.g. 2.0), the same float-GB budget InferenceEngine "
+        "takes. Without it the model loads resident.",
+    )
+    parser.add_argument(
+        "--expert-cache",
+        type=float,
+        default=None,
+        metavar="GB",
+        help="Streamed-weight cache size in GB; only with "
+        "--memory-budget.",
+    )
+    parser.add_argument(
+        "--device",
+        type=str,
+        default=None,
+        choices=["cpu", "cuda", "mps", "tpu"],
+        help="Device streamed weights are cached on and computed "
+        "on. The budget is GB of that device's memory.",
+    )
+    parser.add_argument(
+        "--revision",
+        type=str,
+        default=None,
+        help="Hugging Face branch, tag or commit to load.",
     )
     parser.add_argument(
         "--adapter-path",

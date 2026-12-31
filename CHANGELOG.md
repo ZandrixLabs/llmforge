@@ -8,6 +8,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Work after 0.3.0 lands here and is Next, unreleased, until it ships.
 
+### Added
+
+- Hugging Face ids work the same from both connection methods:
+  `InferenceEngine(..., revision=...)` pins a branch, tag or
+  commit like transformers, and the API server gained
+  `--memory-budget`, `--expert-cache`, `--device` and
+  `--revision`, so a served model can stream under the same
+  float-GB budget the code API takes instead of always loading
+  resident. Bad budgets fail at server startup. New guide:
+  `docs/guides/huggingface.md`, including an honest table of
+  which transformers task types work today (text generation;
+  VLM checkpoints run text-only, vision/speech not yet).
+
 ### Changed
 
 - The glm47, kimi_k2 and longcat tool parsers now share one
