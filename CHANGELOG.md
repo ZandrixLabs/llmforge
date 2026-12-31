@@ -16,6 +16,14 @@ Work after 0.3.0 lands here and is Next, unreleased, until it ships.
   Behaviour is unchanged: JSON first, Python literal second, raw
   string otherwise. `deepseek_v32.to_json` no longer uses a bare
   `except:` that also swallowed KeyboardInterrupt.
+- Broad catches that used to hide their cause now label the
+  fallback (issue #49): a prompt-cache metadata read failure logs
+  a warning naming the error before returning raw tensors,
+  `llmforge doctor` reports version-lookup and CUDA/MPS probe
+  failures in the report instead of a bare "installed"/`false`,
+  and a failed CUDA memory probe in generation logs why the
+  near-memory-limit warning was skipped. Fallback behaviour
+  itself is unchanged.
 
 ## [0.3.0] - 2026-12-24
 

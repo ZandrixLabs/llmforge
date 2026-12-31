@@ -4,6 +4,7 @@ import argparse
 import contextlib
 import functools
 import json
+import logging
 import sys
 import time
 from dataclasses import dataclass
@@ -43,6 +44,8 @@ from .memory import (
     synchronize,
 )
 from .utils import does_model_support_input_embeddings, load
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_PROMPT = "hello"
 DEFAULT_MAX_TOKENS = 100
@@ -283,8 +286,15 @@ def wired_limit(model: nn.Module, streams: Optional[List] = None):
         try:
             if torch.cuda.is_available():
                 total_mem = torch.cuda.get_device_properties(0).total_memory
-        except Exception:
-            pass
+        except Exception as e:
+            # The size warning below is skipped when the probe fails;
+            # log why instead of dropping it silently.
+            logger.warning(
+                "CUDA memory probe failed (%s: %s); skipping the "
+                "near-memory-limit warning.",
+                type(e).__name__,
+                e,
+            )
         if total_mem > 0 and model_bytes > 0.9 * total_mem:
             model_mb = model_bytes // 2**20
             total_mb = total_mem // 2**20
