@@ -270,6 +270,33 @@ class QuantizedLinear(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         dtype = x.dtype if x.is_floating_point() else torch.float32
+        # Fused 4-bit kernel when available (CPU, group 64): avoids
+        # materializing the dequantized weight every forward, which
+        # measured far more expensive than the matmul itself. The
+        # kernel quantizes activations per group (W4A8), so results
+        # differ slightly from the eager path below; when it is not
+        # available the eager path runs unchanged. See
+        # quant_kernel.kernel_status() for why.
+        if (
+            self.bits == 4
+            and self.group_size == 64
+            and x.device.type == "cpu"
+            and self.weight_packed.device.type == "cpu"
+            and x.ndim >= 2
+        ):
+            from .quant_kernel import fast_kernel, qlinear4
+
+            if fast_kernel() is not None:
+                shape = x.shape
+                y = qlinear4(
+                    x.reshape(-1, shape[-1]), self.weight_packed,
+                    self.weight_scales, self.weight_mins,
+                    self.in_features,
+                )
+                y = y.reshape(*shape[:-1], self.out_features).to(dtype)
+                if self.bias is not None:
+                    y = y + self.bias.to(dtype)
+                return y
         weight = self.dequantize(dtype)
         bias = self.bias.to(dtype) if self.bias is not None else None
         return F.linear(x.to(dtype), weight, bias)

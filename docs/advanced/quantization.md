@@ -21,13 +21,23 @@ embeddings, norms, biases, tied `lm_head` weights, and MoE expert
 weights (`SwitchLinear`, not `nn.Linear`) all stay at checkpoint
 precision. So on a model with a large tied embedding, the saving is
 smaller than the raw 4x/2x you'd expect from the linear layers
-alone. During generation each layer dequantizes its weight
+alone. During generation, bits=4 CPU forwards use a fused AVX-512 VNNI
+kernel when a compiler, ninja and a supporting CPU are present:
+the packed codes go straight into an integer dot product, with
+activations quantized per group, so results differ slightly from
+the eager path. Without it, each layer dequantizes its weight
 transiently for its matmul and drops it; nothing float-sized is
-cached between tokens.
+cached between tokens either way. That eager dequantization
+measured far more expensive than the matmul itself, which is why
+bits=4 used to run slower than bf16 on CPU.
+`llmforge.quant_kernel.kernel_status()` says which path is live
+and why; `LLMFORGE_NO_FAST_KERNEL=1` forces the eager path.
 
-With `memory_budget`, `bits=4`/`bits=8` quantizes streamed MoE experts
-in the cache (see the streaming guide for measured numbers); dense
-qwen2/qwen3 layer streaming rejects `bits < 16`. LoRA `adapter_path`
+With `memory_budget`, `bits=4`/`bits=8` quantizes streamed MoE
+experts and dense qwen2/qwen3/idefics3 layer parts in the cache
+(see the streaming guide for measured numbers). Each part is
+quantized on fetch, so a miss still reads the full checkpoint
+tensor from disk. LoRA `adapter_path`
 and `use_accelerate=True` don't combine with `bits` yet. Unsupported
 combinations raise a clear error instead of ignoring `bits`.
 

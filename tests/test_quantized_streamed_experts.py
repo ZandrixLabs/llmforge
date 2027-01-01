@@ -50,11 +50,35 @@ class TestQuantizedStreamedExperts(unittest.TestCase):
     def test_olmoe_quantized_experts(self):
         self._check(_tiny_olmoe_checkpoint)
 
-    def test_dense_streaming_rejects_bits(self):
+    def test_dense_streaming_quantized_parts(self):
+        # Part-by-part: dense layers quantize on fetch and cache
+        # packed, so per-layer resident bytes shrink with bits.
         with tempfile.TemporaryDirectory() as tmp:
             _tiny_qwen_checkpoint(tmp, "qwen3")
-            with self.assertRaisesRegex(ValueError, "dense.*bits|bits.*dense"):
-                load_streaming_model(tmp, memory_budget=8.0, bits=4)
+            inputs = torch.randint(0, 97, (1, 7))
+            plain, _ = load_streaming_model(tmp, memory_budget=8.0)
+            with torch.no_grad():
+                expected = plain(inputs)
+            plain_bytes = plain.streaming_stats()["per_layer_bytes"]
+            for bits in (8, 4):
+                model, _ = load_streaming_model(
+                    tmp, memory_budget=8.0, bits=bits
+                )
+                with torch.no_grad():
+                    y = model(inputs)
+                    y2 = model(inputs)
+                self.assertTrue(torch.equal(y, y2))
+                # Lossy, not identical; tiny random weights quantize
+                # coarsely, so check direction, not a tight bound.
+                self.assertGreater(
+                    torch.nn.functional.cosine_similarity(
+                        y.flatten().float(),
+                        expected.flatten().float(), dim=0).item(),
+                    0.9,
+                )
+                stats = model.streaming_stats()
+                self.assertEqual(stats["bits"], bits)
+                self.assertLess(stats["per_layer_bytes"], plain_bytes)
 
     def test_invalid_bits_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:

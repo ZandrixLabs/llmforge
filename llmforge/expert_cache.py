@@ -141,6 +141,11 @@ class ExpertCache:
             event.set()
         return value
 
+    def peek(self, key):
+        """True if key is resident or already loading (no stats)."""
+        with self._lock:
+            return key in self._entries or key in self._inflight
+
     def stats(self):
         fetches = self.hits + self.misses
         return {

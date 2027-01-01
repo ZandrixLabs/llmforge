@@ -10,6 +10,30 @@ Work after 0.3.0 lands here and is Next, unreleased, until it ships.
 
 ### Added
 
+- Faster quantized decode and quantized dense part streaming.
+  Profiling showed the eager bits=4/8 path spent far more time
+  materializing dequantized weights than on the matmul, so bits=4
+  ran slower than bf16. A fused AVX-512 VNNI kernel (integer dot
+  product over the packed codes, activations quantized per group)
+  now runs bits=4 CPU forwards when a compiler, ninja and a
+  supporting CPU are present; otherwise the eager path runs and
+  `llmforge.quant_kernel.kernel_status()` says why. Dense
+  qwen2/qwen3/idefics3 streaming also accepts `bits=4`/`bits=8`
+  now: each layer is a part, quantized on fetch and cached packed,
+  so the same `memory_budget` holds more parts. Disk reads on a
+  miss are still full-size checkpoint tensors. Measured on the
+  test VM, Qwen3-0.6B greedy 32 tokens: resident bits=4
+  0.73 -> 5.81 tok/s (bf16 resident 4.0); streamed
+  `memory_budget=1.0` bf16 0.98 -> bits=4 4.57 tok/s. At
+  `memory_budget=0.65` bits=4 streaming measured slower
+  (0.27 tok/s) because every miss re-reads and re-quantizes;
+  a quantized part cache on disk is the planned fix, not shipped.
+  Prefetch no longer spawns a thread for a layer already cached:
+  streamed `memory_budget=1.5` bf16 1.42 -> 3.29 tok/s.
+  CUDA/MPS/TPU quantized paths are unchanged and unverified on
+  real hardware.
+
+
 - Vision input, first multimodal stage: `idefics3` checkpoints
   (SmolVLM) load with their vision tower and connector, and
   accept images through both connection methods —
