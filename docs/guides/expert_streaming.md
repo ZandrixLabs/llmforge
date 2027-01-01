@@ -136,8 +136,9 @@ message. Better that than an OOM kill halfway through generation.
 - Quantized experts work too: `bits=4`/`bits=8` with
   `memory_budget` stores MoE experts packed in the cache
   (group-wise affine, group 64). The trunk stays at checkpoint
-  dtype, and dense qwen2/qwen3/idefics3 layer streaming rejects `bits < 16`
-  clearly. Adapters, `offload=True`, and tensor parallelism don't
+  dtype. Dense qwen2/qwen3/idefics3 layer streaming accepts
+  `bits=4`/`bits=8` too: each layer is a part, quantized on fetch
+  and cached packed, so the same budget holds more parts. Adapters, `offload=True`, and tensor parallelism don't
   combine with `memory_budget` — each is an explicit error, not
   something we silently ignore.
 
@@ -150,9 +151,13 @@ engine = InferenceEngine(
 )
 ```
 
-We quantize experts on fetch and cache them packed, so the same
-budget holds more of them. Each routed expert is dequantized
-transiently for compute — no fused kernel yet. Note what this
+We quantize experts and dense layer parts on fetch and cache them
+packed, so the same budget holds more of them. Bits=4 CPU forwards
+use a fused AVX-512 VNNI kernel when a compiler, ninja and a
+supporting CPU are present (activations quantized per group, so
+results differ slightly from the eager path); otherwise weights
+are dequantized transiently for compute, which measured much
+slower. Note what this
 doesn't save: disk reads are still full-size, since quantization
 happens after the read. You're trading cache RAM and evictions, not
 disk traffic on a miss. Measured 2026-12-16 on the benchmark VM,

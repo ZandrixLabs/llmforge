@@ -514,6 +514,10 @@ def _materialize_rope_buffers(model, device):
     for name, buffer in list(model.named_buffers()):
         if name.rpartition(".")[2] == "_freqs":
             continue  # materialized above (may legitimately be meta in tests)
+        if name.rpartition(".")[2] in (
+            "weight_packed", "weight_scales", "weight_mins",
+        ):
+            continue  # quantized dense part; swapped in per forward
         if buffer.device.type == "meta":
             raise ValueError(
                 f"memory_budget streaming: buffer {name} has no checkpoint "
@@ -545,7 +549,10 @@ class _StreamingDenseLayer(nn.Module):
         object.__setattr__(self, "_prefetch", prefetch)
         placeholders = {}
         targets = {}
-        for name, param in block.named_parameters():
+        # Parameters and buffers both swap: quantized dense layers
+        # hold packed weights in buffers (weight_packed/scales/mins).
+        named = list(block.named_parameters()) + list(block.named_buffers())
+        for name, param in named:
             parent_name, _, attr = name.rpartition(".")
             parent = block.get_submodule(parent_name) if parent_name else block
             targets[name] = (parent, attr)
@@ -569,7 +576,9 @@ class _StreamingDenseLayer(nn.Module):
             self._prefetch()
         for name, tensor in weights.items():
             parent, attr = self._targets[name]
-            setattr(parent, attr, nn.Parameter(tensor, requires_grad=False))
+            if isinstance(self._placeholders[name], nn.Parameter):
+                tensor = nn.Parameter(tensor, requires_grad=False)
+            setattr(parent, attr, tensor)
         try:
             return self._block(x, mask, cache)
         finally:
@@ -579,7 +588,8 @@ class _StreamingDenseLayer(nn.Module):
 
 
 def _load_dense_streaming_model(model_path, config, model_type, budget_bytes,
-                                cache_bytes, memory_budget, device_name, device):
+                                cache_bytes, memory_budget, device_name, device,
+                                bits=16, group_size=64):
     """Dense model: trunk resident, transformer layers streamed.
 
     The expected checkpoint layout is derived from the model class
@@ -662,12 +672,48 @@ def _load_dense_streaming_model(model_path, config, model_type, budget_bytes,
             "of the model; unsupported layout."
         )
 
+    # Quantized dense streaming (part-by-part): each layer is a
+    # part; its linear weights are quantized on fetch and cached
+    # packed, so the same budget holds roughly 4x (bits=4) or 2x
+    # (bits=8) as many parts. Disk reads on a miss are still the
+    # full checkpoint tensor -- quantization happens after the read,
+    # so this trades cache RAM and evictions, not miss traffic.
+    quantized_weights = [set() for _ in range(num_layers)]
+    if bits < 16:
+        from .quant_module import QuantizedLinear
+
+        for layer_idx, block in enumerate(layers_module):
+            for mod_name, module in list(block.named_modules()):
+                if isinstance(module, nn.Linear):
+                    parent_name, _, attr = mod_name.rpartition(".")
+                    parent = (block.get_submodule(parent_name)
+                              if parent_name else block)
+                    with torch.device("meta"):
+                        replacement = QuantizedLinear(
+                            module.in_features, module.out_features,
+                            bias=module.bias is not None, bits=bits,
+                            group_size=group_size,
+                        )
+                    setattr(parent, attr, replacement)
+                    quantized_weights[layer_idx].add(f"{mod_name}.weight")
+
     def resident_bytes(names):
         return sum(_numel(store.shape(n)) * element_size for n in names)
 
     trunk_bytes = resident_bytes(trunk_params)
-    per_layer = [resident_bytes([full for _, full in params])
-                 for params in layer_params]
+
+    def layer_resident_bytes(layer):
+        total = 0
+        for relative, full in layer_params[layer]:
+            if relative in quantized_weights[layer]:
+                out_f, in_f = store.shape(full)
+                total += _quantized_matrix_bytes(
+                    out_f, in_f, bits, group_size)
+            else:
+                total += _numel(store.shape(full)) * element_size
+        return total
+
+    per_layer = [layer_resident_bytes(i) for i in range(num_layers)]
     per_layer_bytes = max(per_layer)
     total_layer_bytes = sum(per_layer)
     cache_bytes = _plan_cache(
@@ -690,8 +736,21 @@ def _load_dense_streaming_model(model_path, config, model_type, budget_bytes,
                 tensor = store.get(full)
                 if tensor.is_floating_point() and tensor.dtype != dtype:
                     tensor = tensor.to(dtype)
-                weights[relative] = _place(tensor, device)
                 disk_bytes += store.stored_bytes(full)
+                if relative in quantized_weights[layer]:
+                    from .quant_module import quantize_weight
+
+                    packed, scales, mins = quantize_weight(
+                        tensor, bits, group_size)
+                    prefix = relative[: -len(".weight")]
+                    weights[f"{prefix}.weight_packed"] = _place(
+                        packed, device)
+                    weights[f"{prefix}.weight_scales"] = _place(
+                        scales, device)
+                    weights[f"{prefix}.weight_mins"] = _place(
+                        mins, device)
+                else:
+                    weights[relative] = _place(tensor, device)
             return weights, per_layer[layer], disk_bytes
 
         return lambda count=True: cache.get(("layer", layer), loader, count=count)
@@ -704,6 +763,12 @@ def _load_dense_streaming_model(model_path, config, model_type, budget_bytes,
         nxt = providers[layer + 1]
 
         def prefetch():
+            # Already resident or loading: spawning a thread per
+            # layer per token just to hit the cache measured as
+            # pure overhead once every layer fits.
+            if cache.peek(("layer", layer + 1)):
+                return
+
             def run():
                 _set_thread_device(device)
                 try:
@@ -752,6 +817,8 @@ def _load_dense_streaming_model(model_path, config, model_type, budget_bytes,
         "per_layer_bytes": per_layer_bytes,
         "total_layer_bytes": total_layer_bytes,
         "prefetch": prefetch_enabled,
+        "bits": bits,
+        "group_size": group_size if bits < 16 else None,
         "dtype": str(dtype).removeprefix("torch."),
         "total_streamed_params": total_layer_bytes // element_size,
         "budget_covers": (
@@ -808,17 +875,10 @@ def load_streaming_model(model_path, memory_budget, expert_cache=None,
             "memory_budget for the resident path."
         )
     if model_type in DENSE_MODEL_TYPES:
-        if bits < 16:
-            raise ValueError(
-                "memory_budget streaming with bits < 16 quantizes MoE "
-                "experts (granitemoe/olmoe); dense qwen2/qwen3/idefics3 layer "
-                "streaming does not support bits < 16 yet. Use bits=16 "
-                "for dense streaming, or load without memory_budget "
-                "for quantized dense layers."
-            )
         return _load_dense_streaming_model(
             model_path, config, model_type, budget_bytes, cache_bytes,
-            memory_budget, device_name, device,
+            memory_budget, device_name, device, bits=bits,
+            group_size=group_size,
         )
 
     model_class, model_args_class = _get_classes(config=config)
